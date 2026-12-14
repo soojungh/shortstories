@@ -96,12 +96,13 @@ h1,h2{text-wrap:balance;margin:0}
 .seek{display:flex;align-items:center;gap:12px}
 .seek input{flex:1;min-width:0;height:32px;accent-color:var(--accent);margin:0}
 .left{font-size:13px;font-weight:500;color:var(--muted);min-width:64px;text-align:right;font-variant-numeric:tabular-nums}
-.ctrl{display:flex;align-items:center;justify-content:center;gap:22px}
-.ic{width:52px;height:52px;border-radius:50%;border:0;background:none;display:grid;place-items:center}
+.ctrl{display:flex;align-items:center;justify-content:center;gap:10px}
+.ic{width:46px;height:46px;border-radius:50%;border:0;background:none;display:grid;place-items:center;flex:none}
 .ic:active{background:var(--bg)}
-.play{width:68px;height:68px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);display:grid;place-items:center}
-.play:active{transform:scale(.95)}
-.play:disabled{opacity:.4}
+.tb{width:60px;height:60px;border-radius:50%;border:2px solid var(--line);background:none;display:grid;place-items:center;flex:none}
+.tb.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.tb:active:not(:disabled){transform:scale(.95)}
+.tb:disabled{opacity:.35;cursor:default}
 .opts{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .speeds{display:flex;gap:6px}
 .chip{min-height:40px;min-width:48px;padding:0 10px;border-radius:20px;border:1.5px solid var(--line);background:none;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -124,7 +125,15 @@ h1,h2{text-wrap:balance;margin:0}
       <button id="prev" class="ic" type="button" aria-label="Previous sentence">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
       </button>
-      <button id="play" class="play" type="button" aria-label="Play"></button>
+      <button id="play" class="tb main" type="button" aria-label="Play">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      </button>
+      <button id="pause" class="tb" type="button" aria-label="Pause">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+      </button>
+      <button id="stop" class="tb" type="button" aria-label="Stop and go back to the start">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      </button>
       <button id="next" class="ic" type="button" aria-label="Next sentence">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
       </button>
@@ -257,7 +266,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   }
 
   /* ---------- reader state ---------- */
-  var cur = null, sents = [], spans = [], idx = 0, playing = false, token = 0, keep = null, voices = [];
+  var cur = null, sents = [], spans = [], idx = 0, playing = false, paused = false, token = 0, keep = null, voices = [];
 
   function show(view){
     $('home').hidden = view !== 'home';
@@ -304,15 +313,16 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   function paint(scroll){
     var finished = idx >= sents.length;
     spans.forEach(function(sp, i){
-      sp.classList.toggle('now', !finished && i === idx && (playing || idx > 0));
+      sp.classList.toggle('now', !finished && i === idx && (playing || paused || idx > 0));
       sp.classList.toggle('done', finished || i < idx);
     });
     if (!finished && idx === 0 && !playing) spans.forEach(function(sp){ sp.classList.remove('done'); });
     $('seek').value = Math.min(idx, sents.length - 1);
     $('left').textContent = clock(remainingSecs()) + ' left';
-    var pb = $('play');
-    pb.innerHTML = playing ? PAUSE.replace(/width="22" height="22"/, 'width="32" height="32"') : (finished ? icon('<path d="M12 5V2L7 6.5 12 11V8a5 5 0 11-5 5H5a7 7 0 107-8z"/>').replace(/width="22" height="22"/, 'width="32" height="32"') : PLAY.replace(/width="22" height="22"/, 'width="32" height="32"'));
-    pb.setAttribute('aria-label', playing ? 'Pause' : (finished ? 'Play again' : 'Play'));
+    $('play').disabled = playing || !synth;
+    $('play').setAttribute('aria-label', finished ? 'Play again' : (paused ? 'Resume' : 'Play'));
+    $('pause').disabled = !playing;
+    $('stop').disabled = !playing && !paused && idx === 0;
     if (scroll && spans[idx]) spans[idx].scrollIntoView({block:'center', behavior: reduceMotion ? 'auto' : 'smooth'});
   }
   function say(msg){
@@ -332,7 +342,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
            pool.filter(function(v){ return /en[-_]US/i.test(v.lang); })[0] || pool[0];
   }
   function stopSpeech(){
-    playing = false; token++;
+    playing = false; paused = false; token++;
     if (synth) synth.cancel();
     say('');
   }
@@ -340,7 +350,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     if (!synth || !sents.length) return;
     token++; var t = token;
     idx = Math.max(0, Math.min(i, sents.length - 1));
-    playing = true; say('');
+    playing = true; paused = false; say('');
     paint(true);
     if (synth.speaking || synth.pending){
       synth.cancel();
@@ -372,23 +382,33 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     synth.speak(u);
   }
   function finish(){
-    playing = false; token++; idx = sents.length; paint(false);
+    playing = false; paused = false; token++; idx = sents.length; paint(false);
     if (settings.auto){
       var list = all(), n = list.map(function(s){ return s.id; }).indexOf(cur.id);
       if (n >= 0 && n < list.length - 1) openStory(list[n + 1].id, true);
     }
   }
   function pause(){
-    playing = false; token++;
+    playing = false; paused = true; token++;
     if (synth) synth.cancel();
     paint(false);
   }
 
   /* ---------- controls ---------- */
   $('play').addEventListener('click', function(){
-    if (!synth) return;
-    if (playing) pause();
-    else speakFrom(idx >= sents.length ? 0 : idx);
+    if (!synth || playing) return;
+    speakFrom(idx >= sents.length ? 0 : idx);
+    $('pause').focus();
+  });
+  $('pause').addEventListener('click', function(){
+    if (!playing) return;
+    pause();
+    $('play').focus();
+  });
+  $('stop').addEventListener('click', function(){
+    stopSpeech(); idx = 0; paint(false);
+    window.scrollTo({top:0, behavior: reduceMotion ? 'auto' : 'smooth'});
+    $('play').focus();
   });
   function step(d){
     var n = Math.max(0, Math.min(sents.length - 1, (idx >= sents.length ? sents.length - 1 : idx) + d));
