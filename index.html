@@ -225,7 +225,33 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   function words(t){ var m = t.trim().match(/\S+/g); return m ? m.length : 0; }
   function splitSentences(t){
     var parts = t.replace(/\s+/g,' ').trim().split(/(?<=[.!?]["”]?)\s+(?=["“‘']?[A-Z0-9])/);
-    return parts.filter(Boolean);
+    var out = [];
+    parts.filter(Boolean).forEach(function(p){
+      var prev = out[out.length - 1];
+      if (prev && /\b(?:Mr|Mrs|Ms|Dr)\.$/.test(prev)) out[out.length - 1] = prev + ' ' + p; else out.push(p);
+    });
+    return out;
+  }
+  /* What the voice says can differ from what is shown: "Mr." is spoken as "Mister". */
+  function speakable(t){
+    var re = /\bMr\./g, out = '', last = 0, marks = [], m;
+    while ((m = re.exec(t))){
+      out += t.slice(last, m.index) + 'Mister';
+      marks.push({s: out.length - 6, e: out.length, o: m.index});
+      last = m.index + m[0].length;
+    }
+    out += t.slice(last);
+    return {
+      text: out,
+      back: function(p){
+        var d = 0;
+        for (var i = 0; i < marks.length; i++){
+          if (p >= marks[i].e) d += 3;
+          else if (p >= marks[i].s) return marks[i].o;
+        }
+        return p - d;
+      }
+    };
   }
   function labelTime(secs){
     if (secs < 90) return 'about ' + Math.max(5, Math.round(secs/5)*5) + ' sec';
@@ -384,7 +410,8 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     if (idx >= sents.length){ finish(); return; }
     off = off || 0;
     lastChar = off;
-    var u = new SpeechSynthesisUtterance(sents[idx].slice(off));
+    var sp = speakable(sents[idx].slice(off));
+    var u = new SpeechSynthesisUtterance(sp.text);
     var v = pickVoice();
     if (v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
     u.rate = settings.rate;
@@ -402,7 +429,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
       say(e.error === 'not-allowed' ? 'Your browser blocked audio. Tap play to start.' : 'Could not read aloud. Try another voice.');
       paint(false);
     };
-    u.onboundary = function(e){ if (t === token) lastChar = off + (e.charIndex || 0); };
+    u.onboundary = function(e){ if (t === token) lastChar = off + sp.back(e.charIndex || 0); };
     keep = u;
     synth.speak(u);
   }
