@@ -12,16 +12,16 @@
 /* Layout idea: one narrow column, a quiet story list, and a reader whose text is the hero. Player docks to the bottom edge. */
 :root{
   --bg:#eef2f7; --surface:#ffffff; --ink:#121a2b; --muted:#55627a; --line:#d5dce8;
-  --accent:#2336b8; --on-accent:#ffffff; --mark:#ffe7a3; --mark-ink:#241a00;
+  --accent:#2336b8; --on-accent:#ffffff; --mark:#ffe7a3; --mark-ink:#241a00; --ok-bg:#d6f1e1; --ok-ink:#0b5a2c;
   --display:"Young Serif",Georgia,serif; --ui:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --read:"Newsreader",Georgia,serif;
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#0e1525; --surface:#17213a; --ink:#eef1f8; --muted:#9aa7c2; --line:#28345a;
-  --accent:#ffc857; --on-accent:#1b1400; --mark:#ffc857; --mark-ink:#1b1400; color-scheme:dark;}}
+  --accent:#ffc857; --on-accent:#1b1400; --mark:#ffc857; --mark-ink:#1b1400; --ok-bg:#1d4d37; --ok-ink:#b9f2d1; color-scheme:dark;}}
 :root[data-theme="dark"]{
   --bg:#0e1525; --surface:#17213a; --ink:#eef1f8; --muted:#9aa7c2; --line:#28345a;
-  --accent:#ffc857; --on-accent:#1b1400; --mark:#ffc857; --mark-ink:#1b1400; color-scheme:dark;}
+  --accent:#ffc857; --on-accent:#1b1400; --mark:#ffc857; --mark-ink:#1b1400; --ok-bg:#1d4d37; --ok-ink:#b9f2d1; color-scheme:dark;}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:16px;line-height:1.5;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
@@ -46,7 +46,9 @@ h1,h2{text-wrap:balance;margin:0}
 .card-main:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .card-main h2{font-family:var(--display);font-weight:400;font-size:22px;line-height:1.2}
 .card-main p{margin:0;color:var(--muted);font-size:15px;grid-column:1}
-.card-main .meta{font-size:13px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1}
+.card-main .meta{font-size:13px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;line-height:1;padding:5px 10px 5px 8px;border-radius:999px;background:var(--ok-bg);color:var(--ok-ink)}
+.rdone{margin:12px 0 0}
 .card-main .go{grid-column:2;grid-row:1 / span 3;width:48px;height:48px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center}
 .card-main:active .go{transform:scale(.94)}
 .card .remove{align-self:flex-start;background:none;border:0;color:var(--muted);font-size:13px;padding:2px 18px 14px;text-decoration:underline;text-underline-offset:3px}
@@ -87,6 +89,7 @@ h1,h2{text-wrap:balance;margin:0}
   <h1 id="rTitle"></h1>
   <p id="rDesc" class="desc"></p>
   <p id="rTime" class="time"></p>
+  <p id="rDone" class="rdone" hidden></p>
   <article id="rText" class="story" aria-live="off"></article>
 </section>
 
@@ -206,12 +209,15 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   var WPM = 150;
   var SPEEDS = [0.8, 1, 1.2, 1.5];
   var synth = ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) ? window.speechSynthesis : null;
+  /* Android's speech engine often restarts on pause, so there pause is a cancel plus a resume from the last spoken word. */
+  var canNativePause = !!synth && !/Android/i.test(navigator.userAgent);
 
   function $(id){ return document.getElementById(id); }
   function load(key, fallback){ try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch(e){ return fallback; } }
   function save(key, val){ try { localStorage.setItem(key, JSON.stringify(val)); } catch(e){} }
 
   var custom = load('rs.custom.v1', []);
+  var done = load('rs.done.v1', {});
   var settings = Object.assign({rate:1, voice:'', auto:false}, load('rs.settings.v1', {}));
   var reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -226,6 +232,17 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     return 'about ' + Math.round(secs/60) + ' min';
   }
   function clock(secs){ secs = Math.max(0, Math.round(secs)); return Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0'); }
+
+  function badge(){
+    var b = document.createElement('span'); b.className = 'badge';
+    b.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    b.appendChild(document.createTextNode('Completed'));
+    return b;
+  }
+  function showDone(){
+    var el = $('rDone'); el.innerHTML = '';
+    if (cur && done[cur.id]){ el.appendChild(badge()); el.hidden = false; } else el.hidden = true;
+  }
 
   /* ---------- home ---------- */
   var armedRemove = null;
@@ -242,10 +259,11 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
       var p = document.createElement('p'); p.textContent = s.desc;
       var m = document.createElement('span'); m.className = 'meta';
       var w = words(s.text);
-      m.textContent = labelTime(w / WPM * 60) + ' · ' + w + ' words';
+      m.appendChild(document.createTextNode(labelTime(w / WPM * 60) + ' · ' + w + ' words'));
+      if (done[s.id]) m.appendChild(badge());
       var g = document.createElement('span'); g.className = 'go'; g.innerHTML = PLAY;
       g.setAttribute('aria-hidden','true');
-      b.setAttribute('aria-label', 'Listen to ' + s.title);
+      b.setAttribute('aria-label', 'Listen to ' + s.title + (done[s.id] ? ' (completed)' : ''));
       b.append(h, p, m, g);
       b.addEventListener('click', function(){ openStory(s.id, true); });
       li.appendChild(b);
@@ -255,7 +273,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
         r.addEventListener('click', function(){
           if (armedRemove === s.id){
             custom = custom.filter(function(c){ return c.id !== s.id; });
-            save('rs.custom.v1', custom); armedRemove = null;
+            save('rs.custom.v1', custom); delete done[s.id]; save('rs.done.v1', done); armedRemove = null;
           } else armedRemove = s.id;
           renderHome();
         });
@@ -266,7 +284,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   }
 
   /* ---------- reader state ---------- */
-  var cur = null, sents = [], spans = [], idx = 0, playing = false, paused = false, token = 0, keep = null, voices = [];
+  var cur = null, sents = [], spans = [], idx = 0, playing = false, paused = false, token = 0, keep = null, voices = [], lastChar = 0, nativePaused = false;
 
   function show(view){
     $('home').hidden = view !== 'home';
@@ -284,6 +302,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     $('rDesc').textContent = s.desc;
     var w = words(s.text);
     $('rTime').textContent = 'Listening time ' + labelTime(w / WPM * 60 / settings.rate) + ' at ' + settings.rate + '×';
+    showDone();
     var art = $('rText'); art.innerHTML = ''; spans = [];
     sents.forEach(function(t, i){
       var sp = document.createElement('span'); sp.className = 's'; sp.textContent = t;
@@ -342,25 +361,30 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
            pool.filter(function(v){ return /en[-_]US/i.test(v.lang); })[0] || pool[0];
   }
   function stopSpeech(){
-    playing = false; paused = false; token++;
-    if (synth) synth.cancel();
+    playing = false; paused = false; nativePaused = false; lastChar = 0; token++;
+    if (synth){ synth.cancel(); if (synth.paused) synth.resume(); }
     say('');
   }
-  function speakFrom(i){
+  function speakFrom(i, off){
     if (!synth || !sents.length) return;
     token++; var t = token;
+    nativePaused = false;
     idx = Math.max(0, Math.min(i, sents.length - 1));
+    lastChar = off || 0;
     playing = true; paused = false; say('');
     paint(true);
-    if (synth.speaking || synth.pending){
+    if (synth.speaking || synth.pending || synth.paused){
       synth.cancel();
-      setTimeout(function(){ speakNext(t); }, 80);
-    } else speakNext(t);
+      if (synth.paused) synth.resume();
+      setTimeout(function(){ speakNext(t, off); }, 80);
+    } else speakNext(t, off);
   }
-  function speakNext(t){
+  function speakNext(t, off){
     if (t !== token || !playing) return;
     if (idx >= sents.length){ finish(); return; }
-    var u = new SpeechSynthesisUtterance(sents[idx]);
+    off = off || 0;
+    lastChar = off;
+    var u = new SpeechSynthesisUtterance(sents[idx].slice(off));
     var v = pickVoice();
     if (v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
     u.rate = settings.rate;
@@ -378,26 +402,47 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
       say(e.error === 'not-allowed' ? 'Your browser blocked audio. Tap play to start.' : 'Could not read aloud. Try another voice.');
       paint(false);
     };
+    u.onboundary = function(e){ if (t === token) lastChar = off + (e.charIndex || 0); };
     keep = u;
     synth.speak(u);
   }
   function finish(){
-    playing = false; paused = false; token++; idx = sents.length; paint(false);
+    playing = false; paused = false; nativePaused = false; lastChar = 0; token++; idx = sents.length; paint(false);
+    if (cur){ done[cur.id] = Date.now(); save('rs.done.v1', done); showDone(); }
     if (settings.auto){
       var list = all(), n = list.map(function(s){ return s.id; }).indexOf(cur.id);
       if (n >= 0 && n < list.length - 1) openStory(list[n + 1].id, true);
     }
   }
   function pause(){
-    playing = false; paused = true; token++;
-    if (synth) synth.cancel();
+    if (!synth || !playing) return;
+    playing = false; paused = true;
+    if (canNativePause){ synth.pause(); nativePaused = true; }
+    else { token++; synth.cancel(); nativePaused = false; }
     paint(false);
   }
+  function resume(){
+    if (!synth || !paused) return;
+    playing = true; paused = false; say('');
+    if (nativePaused){
+      var t = token; nativePaused = false;
+      synth.resume();
+      paint(true);
+      /* If the engine ignored resume, carry on from the last spoken word instead. */
+      setTimeout(function(){ if (t === token && playing && !synth.speaking) speakFrom(idx, lastChar); }, 500);
+    } else speakFrom(idx, lastChar);
+  }
+  function dropNativePause(){
+    if (nativePaused){
+      token++; synth.cancel(); if (synth.paused) synth.resume(); nativePaused = false;
+    }
+  }
+  function discardPaused(){ dropNativePause(); lastChar = 0; }
 
   /* ---------- controls ---------- */
   $('play').addEventListener('click', function(){
     if (!synth || playing) return;
-    speakFrom(idx >= sents.length ? 0 : idx);
+    if (paused) resume(); else speakFrom(idx >= sents.length ? 0 : idx);
     $('pause').focus();
   });
   $('pause').addEventListener('click', function(){
@@ -412,11 +457,11 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   });
   function step(d){
     var n = Math.max(0, Math.min(sents.length - 1, (idx >= sents.length ? sents.length - 1 : idx) + d));
-    if (playing) speakFrom(n); else { idx = n; paint(true); }
+    if (playing) speakFrom(n); else { idx = n; discardPaused(); paint(true); }
   }
   $('prev').addEventListener('click', function(){ step(-1); });
   $('next').addEventListener('click', function(){ step(1); });
-  $('seek').addEventListener('input', function(){ idx = +this.value; paint(false); });
+  $('seek').addEventListener('input', function(){ idx = +this.value; if (!playing) discardPaused(); paint(false); });
   $('seek').addEventListener('change', function(){ if (playing) speakFrom(+this.value); });
   $('backBtn').addEventListener('click', goHome);
 
@@ -431,7 +476,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
           var w = words(cur.text);
           $('rTime').textContent = 'Listening time ' + labelTime(w / WPM * 60 / r) + ' at ' + r + '×';
         }
-        if (playing) speakFrom(idx); else paint(false);
+        if (playing) speakFrom(idx, lastChar); else { dropNativePause(); paint(false); }
       });
       box.appendChild(b);
     });
@@ -463,7 +508,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   }
   $('voice').addEventListener('change', function(){
     settings.voice = this.value; save('rs.settings.v1', settings);
-    if (playing) speakFrom(idx);
+    if (playing) speakFrom(idx, lastChar); else dropNativePause();
   });
 
   /* ---------- add your own ---------- */
