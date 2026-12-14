@@ -48,7 +48,8 @@ h1,h2{text-wrap:balance;margin:0}
 .card-main p{margin:0;color:var(--muted);font-size:15px;grid-column:1}
 .card-main .meta{font-size:13px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;line-height:1;padding:5px 10px 5px 8px;border-radius:999px;background:var(--ok-bg);color:var(--ok-ink)}
-.rdone{margin:12px 0 0}
+.rdone{margin:12px 0 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.linkbtn{background:none;border:0;padding:0;min-height:36px;color:var(--muted);font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .card-main .go{grid-column:2;grid-row:1 / span 3;width:48px;height:48px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center}
 .card-main:active .go{transform:scale(.94)}
 .card .remove{align-self:flex-start;background:none;border:0;color:var(--muted);font-size:13px;padding:2px 18px 14px;text-decoration:underline;text-underline-offset:3px}
@@ -152,7 +153,12 @@ h1,h2{text-wrap:balance;margin:0}
       <label for="voice">Voice
         <select id="voice"></select>
       </label>
+      <p id="voiceHint" class="note"></p>
+      <label for="style">Voice style
+        <select id="style"></select>
+      </label>
       <label class="check" for="auto"><input id="auto" type="checkbox"> Play the next story automatically</label>
+      <label class="check" for="allLang"><input id="allLang" type="checkbox"> Show voices in all languages</label>
     </div>
     <p id="note" class="note" role="status" hidden></p>
   </div>
@@ -218,7 +224,14 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
 
   var custom = load('rs.custom.v1', []);
   var done = load('rs.done.v1', {});
-  var settings = Object.assign({rate:1, voice:'', auto:false}, load('rs.settings.v1', {}));
+  var settings = Object.assign({rate:1, voice:'', auto:false, style:'standard', allLang:false}, load('rs.settings.v1', {}));
+  var STYLES = [
+    {id:'standard', name:'Standard', pitch:1, rate:1},
+    {id:'deep', name:'Deep', pitch:0.8, rate:0.95},
+    {id:'bright', name:'Bright', pitch:1.3, rate:1.05},
+    {id:'bedtime', name:'Bedtime, low and slow', pitch:0.9, rate:0.85}
+  ];
+  function curStyle(){ return STYLES.filter(function(x){ return x.id === settings.style; })[0] || STYLES[0]; }
   var reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function all(){ return STORIES.concat(custom.map(function(c){ return Object.assign({custom:true}, c); })); }
@@ -267,7 +280,12 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   }
   function showDone(){
     var el = $('rDone'); el.innerHTML = '';
-    if (cur && done[cur.id]){ el.appendChild(badge()); el.hidden = false; } else el.hidden = true;
+    if (cur && done[cur.id]){
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
+      b.textContent = 'Mark as not completed';
+      b.addEventListener('click', function(){ delete done[cur.id]; save('rs.done.v1', done); showDone(); });
+      el.appendChild(badge()); el.appendChild(b); el.hidden = false;
+    } else el.hidden = true;
   }
 
   /* ---------- home ---------- */
@@ -386,6 +404,21 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     return pool.filter(function(v){ return v.default; })[0] ||
            pool.filter(function(v){ return /en[-_]US/i.test(v.lang); })[0] || pool[0];
   }
+  function applyVoice(u){
+    var v = pickVoice(), st = curStyle();
+    if (v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+    u.rate = Math.max(0.5, Math.min(2, settings.rate * st.rate));
+    u.pitch = st.pitch;
+  }
+  function preview(){
+    if (!synth) return;
+    if (playing) pause();
+    dropNativePause();
+    synth.cancel(); if (synth.paused) synth.resume();
+    var u = new SpeechSynthesisUtterance('Once upon a time, a little boat found its way home.');
+    applyVoice(u); keep = u;
+    setTimeout(function(){ synth.speak(u); }, 80);
+  }
   function stopSpeech(){
     playing = false; paused = false; nativePaused = false; lastChar = 0; token++;
     if (synth){ synth.cancel(); if (synth.paused) synth.resume(); }
@@ -412,9 +445,7 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
     lastChar = off;
     var sp = speakable(sents[idx].slice(off));
     var u = new SpeechSynthesisUtterance(sp.text);
-    var v = pickVoice();
-    if (v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
-    u.rate = settings.rate;
+    applyVoice(u);
     u.onend = function(){
       if (t !== token || !playing) return;
       idx++;
@@ -516,11 +547,17 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   $('auto').checked = !!settings.auto;
   $('auto').addEventListener('change', function(){ settings.auto = this.checked; save('rs.settings.v1', settings); });
 
-  function buildVoices(){
+  var builtCount = -1;
+  function buildVoices(force){
     if (!synth) return;
     var all = synth.getVoices() || [];
+    if (force !== true && all.length === builtCount) return;
+    builtCount = all.length;
     var en = all.filter(function(v){ return /^en/i.test(v.lang); });
-    voices = en.length ? en : all;
+    voices = (settings.allLang || !en.length) ? all.slice() : en;
+    $('voiceHint').textContent = en.length
+      ? 'Your device offers ' + en.length + ' English voice' + (en.length === 1 ? '' : 's') + '.' + (en.length < 3 ? ' Try a different voice style below, or add voices in your phone\u2019s speech settings.' : '')
+      : 'No English voices found on this device.';
     var sel = $('voice'); sel.innerHTML = '';
     if (!voices.length){
       var o = document.createElement('option'); o.textContent = 'Device default'; sel.appendChild(o); return;
@@ -535,7 +572,26 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
   }
   $('voice').addEventListener('change', function(){
     settings.voice = this.value; save('rs.settings.v1', settings);
-    if (playing) speakFrom(idx, lastChar); else dropNativePause();
+    if (playing) speakFrom(idx, lastChar); else preview();
+  });
+
+  function buildStyles(){
+    var sel = $('style'); sel.innerHTML = '';
+    STYLES.forEach(function(st){
+      var o = document.createElement('option'); o.value = st.id; o.textContent = st.name;
+      if (st.id === curStyle().id) o.selected = true;
+      sel.appendChild(o);
+    });
+  }
+  $('style').addEventListener('change', function(){
+    settings.style = this.value; save('rs.settings.v1', settings);
+    if (playing) speakFrom(idx, lastChar); else preview();
+  });
+  $('allLang').checked = !!settings.allLang;
+  $('allLang').addEventListener('change', function(){
+    settings.allLang = this.checked; save('rs.settings.v1', settings);
+    buildVoices(true);
+    if (playing) speakFrom(idx, lastChar);
   });
 
   /* ---------- add your own ---------- */
@@ -570,10 +626,12 @@ dialog textarea{min-height:190px;resize:vertical;font-family:var(--read);font-si
 
   /* ---------- start ---------- */
   buildSpeeds();
+  buildStyles();
   if (!synth){
     $('unsupported').hidden = false;
   } else {
-    buildVoices();
+    buildVoices(true);
+    setTimeout(buildVoices, 800); setTimeout(buildVoices, 2500);
     if (synth.addEventListener) synth.addEventListener('voiceschanged', buildVoices);
     else synth.onvoiceschanged = buildVoices;
   }
